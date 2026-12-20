@@ -26,9 +26,11 @@ var validExts = map[string]bool{
 }
 
 type Slideshow struct {
-	mu     sync.Mutex
-	images []string
-	index  int
+	mu      sync.Mutex
+	images  []string
+	index   int
+	shuffle bool
+	noloop  bool
 }
 
 func (s *Slideshow) Next() (string, int, int) {
@@ -41,11 +43,16 @@ func (s *Slideshow) Next() (string, int, int) {
 	}
 	choice := s.images[s.index]
 	currentNum := s.index + 1
+	if s.noloop && s.index == total-1 {
+		return choice, currentNum, total
+	}
 	s.index++
 	if s.index >= total {
-		rand.Shuffle(total, func(i, j int) {
-			s.images[i], s.images[j] = s.images[j], s.images[i]
-		})
+		if s.shuffle {
+			rand.Shuffle(total, func(i, j int) {
+				s.images[i], s.images[j] = s.images[j], s.images[i]
+			})
+		}
 		s.index = 0
 	}
 	return choice, currentNum, total
@@ -57,16 +64,22 @@ func (s *Slideshow) Reload(root string) error {
 	if err != nil {
 		return err
 	}
-	rand.Shuffle(len(images), func(i, j int) {
-		images[i], images[j] = images[j], images[i]
-	})
+	if s.shuffle {
+		rand.Shuffle(len(images), func(i, j int) {
+			images[i], images[j] = images[j], images[i]
+		})
+	}
 
 	s.mu.Lock()
 	s.images = images
 	s.index = 0
 	s.mu.Unlock()
 
-	log.Printf("Indexed and shuffled %d images.", len(images))
+	if s.shuffle {
+		log.Printf("Indexed and shuffled %d images.", len(images))
+	} else {
+		log.Printf("Indexed %d images.", len(images))
+	}
 	return nil
 }
 
@@ -92,8 +105,10 @@ func scanImages(root string) ([]string, error) {
 }
 
 func main() {
-	port := flag.Int("port", 8080, "Port to listen on")
-	interval := flag.Int("interval", 15, "Seconds per image")
+	address := flag.String("address", "0.0.0.0:8080", "Address and port to listen on")
+	interval := flag.Int("interval", 5, "Seconds per image")
+	shuffle := flag.Bool("shuffle", false, "Shuffle images")
+	noloop := flag.Bool("noloop", false, "Disable looping")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [options] <image_dir>\n", os.Args[0])
 		flag.PrintDefaults()
@@ -114,7 +129,7 @@ func main() {
 		log.Fatalf("Error: '%s' is not a valid directory", imageDir)
 	}
 
-	show := &Slideshow{}
+	show := &Slideshow{shuffle: *shuffle, noloop: *noloop}
 	if err := show.Reload(imageDir); err != nil {
 		log.Fatalf("Initial scan failed: %v", err)
 	}
@@ -231,7 +246,7 @@ func main() {
 		fileServer.ServeHTTP(w, r)
 	})
 
-	addr := fmt.Sprintf("0.0.0.0:%d", *port)
+	addr := *address
 	log.Printf("Serving on http://%s (PID %d — send SIGHUP to reindex)", addr, os.Getpid())
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
