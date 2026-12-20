@@ -218,7 +218,7 @@ func main() {
 	})
 
 	mux.HandleFunc("GET /api/random", func(w http.ResponseWriter, r *http.Request) {
-		path, currentNum, total := show.Next()
+		path, _, _ := show.Next()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{"path": path})
