@@ -28,34 +28,68 @@ var validExts = map[string]bool{
 type Slideshow struct {
 	mu      sync.Mutex
 	images  []string
-	index   int
 	shuffle bool
 	noloop  bool
 }
 
-func (s *Slideshow) Next() (string, int, int) {
+func (s *Slideshow) Next(current string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	total := len(s.images)
 	if total == 0 {
-		return "", 0, 0
+		return ""
 	}
-	choice := s.images[s.index]
-	currentNum := s.index + 1
-	if s.noloop && s.index == total-1 {
-		return choice, currentNum, total
+
+	index := -1
+	for i, image := range s.images {
+		if image == current {
+			index = i
+			break
+		}
 	}
-	s.index++
-	if s.index >= total {
+
+	if index == -1 {
+		return s.images[0]
+	}
+	if index == total-1 {
+		if s.noloop {
+			return s.images[index]
+		}
 		if s.shuffle {
 			rand.Shuffle(total, func(i, j int) {
 				s.images[i], s.images[j] = s.images[j], s.images[i]
 			})
 		}
-		s.index = 0
+		return s.images[0]
 	}
-	return choice, currentNum, total
+	return s.images[index+1]
+}
+
+func (s *Slideshow) Previous(current string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	total := len(s.images)
+	if total == 0 {
+		return ""
+	}
+
+	index := -1
+	for i, image := range s.images {
+		if image == current {
+			index = i
+			break
+		}
+	}
+
+	if index <= 0 {
+		if s.noloop || index == -1 {
+			return s.images[0]
+		}
+		return s.images[total-1]
+	}
+	return s.images[index-1]
 }
 
 func (s *Slideshow) Reload(root string) error {
@@ -72,7 +106,6 @@ func (s *Slideshow) Reload(root string) error {
 
 	s.mu.Lock()
 	s.images = images
-	s.index = 0
 	s.mu.Unlock()
 
 	if s.shuffle {
@@ -183,42 +216,78 @@ func main() {
   const img = document.getElementById('display');
   const cap = document.getElementById('caption');
   const intervalMs = %d;
+  let currentPath = '';
   let nextItem = null;
   let timer = null;
+  let navigationId = 0;
 
   function encodePath(p) {
     return p.split('/').map(encodeURIComponent).join('/');
   }
 
-  async function fetchNext() {
-    const res = await fetch('/api/random');
-    nextItem = await res.json();
+  async function fetchPath(direction, fromPath) {
+    const query = new URLSearchParams({ current: fromPath });
+    const res = await fetch('/api/' + direction + '?' + query);
+    return await res.json();
+  }
+
+  async function preloadNext(id) {
+    const item = await fetchPath('next', currentPath);
+    if (id !== navigationId) return;
+    nextItem = item;
     const preload = new Image();
-    preload.src = '/img/' + encodePath(nextItem.path);
+    preload.src = '/img/' + encodePath(item.path);
   }
 
-  async function showNext() {
-    if (!nextItem) await fetchNext();
-    const current = nextItem;
+  function display(item) {
+    currentPath = item.path;
     nextItem = null;
-    img.src = '/img/' + encodePath(current.path);
-    cap.textContent = current.path;
-    fetchNext();
+    img.src = '/img/' + encodePath(item.path);
+    cap.textContent = item.path;
   }
 
-  function advanceAndReset() {
+  async function showNext(id) {
+    const item = nextItem || await fetchPath('next', currentPath);
+    if (id !== navigationId) return;
+    display(item);
+    preloadNext(id);
+  }
+
+  async function showPrevious(id) {
+    const item = await fetchPath('previous', currentPath);
+    if (id !== navigationId) return;
+    display(item);
+    preloadNext(id);
+  }
+
+  function navigate(direction) {
     clearInterval(timer);
-    showNext();
-    timer = setInterval(showNext, intervalMs);
+    const id = ++navigationId;
+    if (direction === 'previous') {
+      showPrevious(id);
+    } else {
+      showNext(id);
+    }
+    timer = setInterval(() => {
+      const intervalNavigationId = ++navigationId;
+      showNext(intervalNavigationId);
+    }, intervalMs);
   }
 
-  advanceAndReset();
+  navigate('next');
 
-  document.body.addEventListener('click', advanceAndReset);
+  document.body.addEventListener('click', () => navigate('next'));
   document.addEventListener('keydown', (e) => {
+    const key = e.key.toLowerCase();
     if (e.code === 'Space' || e.key === ' ') {
       e.preventDefault();
-      advanceAndReset();
+      navigate('next');
+    } else if (e.key === 'ArrowLeft' || key === 'k') {
+      e.preventDefault();
+      navigate('previous');
+    } else if (e.key === 'ArrowRight' || key === 'j') {
+      e.preventDefault();
+      navigate('next');
     }
   });
 </script>
@@ -232,8 +301,15 @@ func main() {
 		_, _ = w.Write([]byte(htmlPage))
 	})
 
-	mux.HandleFunc("GET /api/random", func(w http.ResponseWriter, r *http.Request) {
-		path, _, _ := show.Next()
+	mux.HandleFunc("GET /api/next", func(w http.ResponseWriter, r *http.Request) {
+		path := show.Next(r.URL.Query().Get("current"))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": path})
+	})
+
+	mux.HandleFunc("GET /api/previous", func(w http.ResponseWriter, r *http.Request) {
+		path := show.Previous(r.URL.Query().Get("current"))
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{"path": path})

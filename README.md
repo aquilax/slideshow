@@ -8,7 +8,7 @@ Small slideshow server for a directory of images.
 go run main.go [options] <image_dir>
 ```
 
-Open `http://localhost:8080` by default. Click or press Space to advance to the next image.
+Open `http://localhost:8080` by default. Click or press Space, Right Arrow, or `j` to advance. Press Left Arrow or `k` to go back.
 
 ## Options
 
